@@ -1,0 +1,50 @@
+name: oracle-retry
+on:
+  schedule:
+    - cron: "17 */2 * * *"   # every 2 hours
+  workflow_dispatch:
+permissions:
+  actions: write
+concurrency:
+  group: oracle-retry
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      OCI_CLI_USER: ${{ secrets.OCI_USER }}
+      OCI_CLI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
+      OCI_CLI_TENANCY: ${{ secrets.OCI_TENANCY }}
+      OCI_CLI_REGION: ${{ secrets.OCI_REGION }}
+      OCI_CLI_KEY_CONTENT: ${{ secrets.OCI_KEY }}
+      STACK_ID: ${{ secrets.OCI_STACK_ID }}
+      TG_TOKEN: ${{ secrets.TG_TOKEN }}
+      TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: pip install -q oci-cli
+
+      - name: Apply stack
+        run: |
+          JOB=$(oci resource-manager job create-apply-job \
+            --stack-id "$STACK_ID" \
+            --execution-plan-strategy AUTO_APPROVED \
+            --wait-for-state SUCCEEDED --wait-for-state FAILED \
+            --max-wait-seconds 900)
+          STATE=$(echo "$JOB" | jq -r '.data."lifecycle-state"')
+          ID=$(echo "$JOB" | jq -r '.data.id')
+          echo "Result: $STATE"
+
+          if [ "$STATE" = "SUCCEEDED" ]; then
+            if [ -n "$TG_TOKEN" ]; then
+              curl -s "https://api.telegram.org/bot$TG_TOKEN/sendMessage" \
+                -d chat_id="$TG_CHAT_ID" -d text="Oracle server created!" >/dev/null
+            fi
+            gh workflow disable oracle-retry --repo "$GITHUB_REPOSITORY"
+          elif oci resource-manager job get-job-logs-content --job-id "$ID" \
+              | grep -qiE "out of (host )?capacity"; then
+            echo "No capacity yet. Will retry."
+          else
+            echo "Different error. Check the job logs in Oracle."
+            exit 1
+          fi
