@@ -56,8 +56,7 @@ jobs:
                 -d text="Oracle Ampere A1 provisioning completed successfully!"
             fi
 
-            gh workflow disable oracle-retry \
-              --repo "$GITHUB_REPOSITORY"
+           gh workflow disable retry.yml --repo "$GITHUB_REPOSITORY"
 
           elif oci resource-manager job get-job-logs-content \
               --job-id "$ID" | grep -qiE "out of (host )?capacity"; then
